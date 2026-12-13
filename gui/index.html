@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CFG Checker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<form class="page" id="form" novalidate>
+  <h1>CFG Checker</h1>
+  <p class="lead">Enter a context-free grammar and a string. You'll see whether the grammar generates the string, along with its Chomsky normal form and CYK table.</p>
+
+  <section class="section">
+    <h2>Rules</h2>
+    <p class="help">Write one rule per box: a capital letter on the left, and what it becomes on the right. Use the ε button (or type #) for the empty string. The first rule's variable is the start variable.
+      <button type="button" class="link-btn" id="example">Fill in an example</button></p>
+    <div id="rules"></div>
+    <div class="add-row"><button class="plus" id="add" type="button" aria-label="Add a rule" title="Add a rule">+</button></div>
+  </section>
+
+  <section class="section">
+    <h2>String to test</h2>
+    <p class="help">Lowercase letters only. Leave it empty to test the empty string.</p>
+    <label class="text-box">
+      <input id="test" autocomplete="off" spellcheck="false" placeholder="e.g. aabb" aria-label="String to test">
+    </label>
+  </section>
+
+  <div class="form-error" id="form-error" role="alert"></div>
+  <button class="btn primary block" type="submit">Check grammar</button>
+</form>
+
+<script src="engine.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const EXAMPLE = { rows: [['S', 'aSb'], ['S', 'AB'], ['S', 'ε'], ['A', 'ε'], ['B', 'b']], test: 'aabbb' };
+
+let nextId = 1;
+const state = { rows: [], test: '' };
+const messages = new Map(); // row id -> {text, error}
+
+const makeRow = (lhs = '', rhs = '') => ({ id: nextId++, lhs, rhs });
+
+// Start from the URL when coming back via "Edit this grammar" or the Back button
+const fromUrl = queryToRows(location.search);
+state.rows = fromUrl.rows.length ? fromUrl.rows.map(r => makeRow(r.lhs, r.rhs)) : [makeRow()];
+state.test = fromUrl.w;
+$('test').value = state.test;
+
+function remember() {
+  history.replaceState(null, '', '?' + rowsToQuery(state.rows, state.test));
+}
+
+function renderRules(focus) {
+  const list = $('rules');
+  list.textContent = '';
+  state.rows.forEach((row, i) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'rule-row';
+    wrap.dataset.id = row.id;
+    wrap.innerHTML = `
+      <div class="rule-box">
+        <input class="lhs" autocomplete="off" spellcheck="false" placeholder="S" aria-label="Rule ${i + 1}, variable">
+        <div class="rhs-wrap">
+          <span class="arrow" aria-hidden="true">⟶</span>
+          <input class="rhs" autocomplete="off" spellcheck="false" placeholder="aSb" aria-label="Rule ${i + 1}, right side">
+          <button class="eps-btn" type="button" title="Empty string (ε)" aria-label="Rule ${i + 1}: use the empty string">ε</button>
+        </div>
+      </div>
+      <button class="del" type="button" title="Delete rule" aria-label="Delete rule ${i + 1}">×</button>
+      <div class="rule-msg"></div>`;
+    wrap.querySelector('.lhs').value = row.lhs;
+    wrap.querySelector('.rhs').value = row.rhs;
+    list.append(wrap);
+    paintMessage(row);
+  });
+  if (focus) {
+    const el = list.querySelector(`.rule-row[data-id="${focus.id}"] .${focus.field}`);
+    if (el) { el.focus(); if (focus.select) el.select(); else el.setSelectionRange(el.value.length, el.value.length); }
+  }
+}
+
+function paintMessage(row) {
+  const wrap = $('rules').querySelector(`.rule-row[data-id="${row.id}"]`);
+  if (!wrap) return;
+  const m = messages.get(row.id);
+  wrap.classList.toggle('invalid', Boolean(m && m.error));
+  wrap.querySelector('.rule-msg').textContent = m ? m.text : '';
+}
+
+function setMessage(row, text, error = false) {
+  const old = messages.get(row.id);
+  if (old && old.timer) clearTimeout(old.timer);
+  if (!text) messages.delete(row.id);
+  else {
+    const m = { text, error };
+    // Typing tips fade out; validation errors stay until the rule is edited
+    if (!error) m.timer = setTimeout(() => { if (messages.get(row.id) === m) { messages.delete(row.id); paintMessage(row); } }, 3000);
+    messages.set(row.id, m);
+  }
+  paintMessage(row);
+}
+
+const rowIndex = el => {
+  const wrap = el.closest('.rule-row');
+  return wrap ? state.rows.findIndex(r => r.id === Number(wrap.dataset.id)) : -1;
+};
+
+function addRowAfter(index) {
+  const row = makeRow();
+  state.rows.splice(index + 1, 0, row);
+  renderRules({ id: row.id, field: 'lhs' });
+  remember();
+}
+
+function deleteRow(index, focusPrev) {
+  messages.delete(state.rows[index].id);
+  state.rows.splice(index, 1);
+  if (!state.rows.length) state.rows.push(makeRow());
+  const target = state.rows[Math.max(0, index - 1)];
+  renderRules(focusPrev ? { id: target.id, field: 'rhs' } : null);
+  remember();
+}
+
+$('rules').addEventListener('input', e => {
+  const t = e.target;
+  const i = rowIndex(t);
+  if (i < 0) return;
+  const row = state.rows[i];
+  if (messages.get(row.id)?.error) setMessage(row, '');
+
+  if (t.classList.contains('lhs')) {
+    const letters = t.value.replace(/[^A-Za-z]/g, '');
+    const v = letters.slice(-1).toUpperCase();
+    if (t.value && !letters) setMessage(row, 'The left side is a single capital letter (A–Z).');
+    t.value = v;
+    row.lhs = v;
+    // After typing the variable, jump to the right side
+    if (v && e.inputType && e.inputType.startsWith('insert')) t.closest('.rule-row').querySelector('.rhs').focus();
+  } else if (t.classList.contains('rhs')) {
+    const caret = t.selectionStart;
+    const raw = t.value.replace(/#/g, 'ε');
+    let v = raw.replace(/[^A-Za-zε]/g, '');
+    if (v.length !== raw.length) setMessage(row, 'Only letters here. Use the ε button for the empty string.');
+    if (v.includes('ε') && v !== 'ε') {
+      const typedEps = e.data === '#' || e.data === 'ε';
+      v = typedEps ? 'ε' : v.replace(/ε/g, '');
+      if (typedEps) setMessage(row, 'ε means the empty string, so it can’t be mixed with letters.');
+    }
+    const shift = t.value.length - v.length;
+    t.value = v;
+    const pos = Math.max(0, Math.min(v.length, (caret ?? v.length) - shift));
+    t.setSelectionRange(pos, pos);
+    row.rhs = v;
+  }
+  remember();
+});
+
+$('rules').addEventListener('keydown', e => {
+  const t = e.target;
+  const i = rowIndex(t);
+  if (i < 0 || !(t.classList.contains('lhs') || t.classList.contains('rhs'))) return;
+  const wrap = t.closest('.rule-row');
+  const isLhs = t.classList.contains('lhs');
+  if (e.key === 'Enter') {
+    e.preventDefault(); // Enter adds a rule instead of submitting
+    if (isLhs) wrap.querySelector('.rhs').focus();
+    else addRowAfter(i);
+  } else if (e.key === 'Backspace' && t.value === '') {
+    if (!isLhs) { e.preventDefault(); wrap.querySelector('.lhs').focus(); }
+    else if (state.rows[i].rhs === '' && state.rows.length > 1) { e.preventDefault(); deleteRow(i, true); }
+  }
+});
+
+$('rules').addEventListener('click', e => {
+  const i = rowIndex(e.target);
+  if (i < 0) return;
+  const row = state.rows[i];
+  if (e.target.closest('.del')) deleteRow(i, false);
+  else if (e.target.closest('.eps-btn')) {
+    row.rhs = 'ε';
+    const wrap = e.target.closest('.rule-row');
+    wrap.querySelector('.rhs').value = 'ε';
+    if (messages.get(row.id)?.error) setMessage(row, '');
+    if (!row.lhs) wrap.querySelector('.lhs').focus();
+    remember();
+  }
+});
+
+$('add').addEventListener('click', () => addRowAfter(state.rows.length - 1));
+
+$('example').addEventListener('click', () => {
+  messages.clear();
+  state.rows = EXAMPLE.rows.map(([l, r]) => makeRow(l, r));
+  state.test = $('test').value = EXAMPLE.test;
+  $('form-error').textContent = '';
+  renderRules();
+  remember();
+});
+
+$('test').addEventListener('input', e => {
+  const t = e.target;
+  const caret = t.selectionStart;
+  const v = t.value.replace(/[^a-z]/g, '');
+  const shift = t.value.length - v.length;
+  t.value = v;
+  t.setSelectionRange(Math.max(0, caret - shift), Math.max(0, caret - shift));
+  state.test = v;
+  remember();
+});
+
+$('form').addEventListener('submit', e => {
+  e.preventDefault();
+  messages.clear();
+  // Fully empty boxes are simply dropped
+  const filled = state.rows.filter(r => r.lhs || r.rhs);
+  const seen = new Set();
+  let firstBad = null;
+  for (const row of filled) {
+    let problem = '';
+    if (!row.lhs) problem = 'Add the variable on the left.';
+    else if (!row.rhs) problem = 'Add the right side, or press ε for the empty string.';
+    else if (seen.has(row.lhs + ':' + row.rhs)) problem = 'This rule appears twice. Delete one of them.';
+    seen.add(row.lhs + ':' + row.rhs);
+    if (problem) {
+      messages.set(row.id, { text: problem, error: true });
+      firstBad = firstBad || { id: row.id, field: row.lhs ? 'rhs' : 'lhs' };
+    }
+  }
+  state.rows = filled.length ? filled : [makeRow()];
+
+  if (!filled.length) {
+    $('form-error').textContent = 'Add at least one rule.';
+    renderRules({ id: state.rows[0].id, field: 'lhs' });
+  } else if (firstBad) {
+    $('form-error').textContent = 'Some rules need fixing (marked in red above).';
+    renderRules(firstBad);
+  } else {
+    $('form-error').textContent = '';
+    remember();
+    location.href = 'result.html?' + rowsToQuery(state.rows, state.test);
+    return;
+  }
+  remember();
+});
+
+renderRules();
+</script>
+</body>
+</html>
