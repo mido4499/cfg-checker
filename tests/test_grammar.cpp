@@ -227,3 +227,7 @@ int main()
 //     g5.breakLongRules();
 //     printRules(g5);
 // }
+
+
+
+
