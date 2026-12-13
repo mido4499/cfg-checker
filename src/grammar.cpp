@@ -57,8 +57,24 @@ void Grammar::addRule(char lhs, const std::string &rhs)
         throw GrammarError("The rule already exists.");
 }
 
-// freshVariables provide new variables in case the CNF conversion needs new variables
-// It gets them from the pool of capital letters that are not yet used by the current rules set.
+const std::set<char> Grammar::variables() const
+{
+    return variables_;
+}
+
+const std::set<char> Grammar::terminals() const
+{
+    return terminals_;
+}
+
+static bool isLetter(char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+// freshVariable provides new variables in case the CNF conversion needs new variables.
+// It first uses the capital letters that are not yet used. Once those run out, it uses the
+// remaining (non-letter) byte values as internal symbols, which are displayed as <X1>, <X2>, ...
 char Grammar::freshVariable()
 {
     for (char c = 'A'; c <= 'Z'; ++c)
@@ -69,8 +85,26 @@ char Grammar::freshVariable()
             return c;
         }
     }
-    throw GrammarError("No more characters found.");
-    return '!';
+
+    for (int code = 1; code < 256; ++code) // Skip 0 so a symbol is never the null character
+    {
+        char c = static_cast<char>(code);
+        if (isLetter(c) || variables_.count(c) || terminals_.count(c))
+            continue;
+        variables_.insert(c);
+        int number = static_cast<int>(extraVariables_.size()) + 1;
+        extraVariables_[c] = number;
+        return c;
+    }
+    throw GrammarError("Ran out of symbols for new variables during CNF conversion.");
+}
+
+std::string Grammar::symbolName(char c) const
+{
+    auto it = extraVariables_.find(c);
+    if (it != extraVariables_.end())
+        return "<X" + std::to_string(it->second) + ">";
+    return std::string(1, c);
 }
 
 void Grammar::addStartVariable()
@@ -81,11 +115,11 @@ void Grammar::addStartVariable()
 }
 
 /*
-First step is eliminating the epsilon rules and keeping track of all nullable variables and LHS variables
-whose rules were removed.
-set<char> nullableVariables keeps track of all nullable variables over the whole grammar; persistent
-set<char> removed keeps track of all LHS whose epsilon rules were removed, so that, when adding the
-new rules, we avoid adding the same epsilon unit rule again.
+First step is eliminating the epsilon rules (except on the start variable) and keeping track of all
+nullable variables.
+set<char> nullableVariables keeps track of all nullable variables over the whole grammar; persistent.
+When adding the new rules, epsilon is not re-added to a variable already known to be nullable,
+so its epsilon rule isn't brought back.
 Second step: 1. Collecting all rules that need to be added to compensate for the removed epsilon rules
 map<char, set<string>> additions keep track of all the rules to be added with their LHS variable
 set<char> targetsInRule used to collect nullable variables in a single rule to pass to getAllOccurences()
@@ -258,6 +292,7 @@ void Grammar::breakLongRules()
     // and rules that need to be broken down to chains (k>=3).
     std::map<char, std::set<std::string>> longRules;
     std::map<char, char> terminalToVariable; // Lookup table for variables assigned to terminals when cleaning up terminals
+    std::map<std::string, char> suffixToVariable; // Lookup table for chain variables, so equal rule endings share one variable
 
     for (const auto &[lhs, alternatives] : rules_)
         for (const auto &alternative : alternatives)
@@ -286,22 +321,30 @@ void Grammar::breakLongRules()
             }
             rules_[lhs].erase(alternative); // Remove the original rule after cleaning it
 
-            int k = cleaned.length();
-            if (k >= 3)
+            // Break the rule into a chain: lhs -> c0 V1, V1 -> c1 V2, ..., Vlast -> (last two symbols).
+            // Each chain variable derives exactly the rest of the rule after its position, so if
+            // another rule already created a variable for the same ending, reuse it and stop.
+            char lhsVariable = lhs;
+            size_t i = 0;
+            bool reused = false;
+            while (cleaned.length() - i > 2)
             {
-                char lhsVariable = lhs;                                 // Assign variables of the new rule
-                for (size_t i = 0; i < static_cast<size_t>(k - 2); ++i) // Iterate over the long rule to break them down
+                std::string suffix = cleaned.substr(i + 1);
+                auto found = suffixToVariable.find(suffix);
+                if (found != suffixToVariable.end())
                 {
-                    char rhsVariable = freshVariable(); // Generate a new rhsVariable
-                    rules_[lhsVariable].insert(std::string(1, cleaned[i]) + rhsVariable);
-                    lhsVariable = rhsVariable; // Pass the RHS variable to the next rule in the chain
+                    rules_[lhsVariable].insert(std::string(1, cleaned[i]) + found->second);
+                    reused = true;
+                    break;
                 }
-                rules_[lhsVariable].insert(cleaned.substr(k - 2)); // Insert the last two terminals at the last rule in the chain since two terminals are allowed
+                char rhsVariable = freshVariable(); // Generate a new variable for this ending
+                suffixToVariable[suffix] = rhsVariable;
+                rules_[lhsVariable].insert(std::string(1, cleaned[i]) + rhsVariable);
+                lhsVariable = rhsVariable; // Pass the RHS variable to the next rule in the chain
+                ++i;
             }
-            else // The rule doesn't need variable cleanup
-            {
-                rules_[lhs].insert(cleaned);
-            }
+            if (!reused)
+                rules_[lhsVariable].insert(cleaned.substr(i)); // The last two variables are allowed together
         }
     }
 }
@@ -314,16 +357,6 @@ Grammar Grammar::CNFConvert() const
     result.eliminateUnitRules();
     result.breakLongRules();
     return result;
-}
-
-// Helper methods to differentiate between terminals (lowercase) and variables (uppercase)
-bool Grammar::isTerminal(char c) const
-{
-    return (c <= 'z' && c >= 'a');
-}
-bool Grammar::isVariable(char c) const
-{
-    return (c <= 'Z' && c >= 'A');
 }
 
 std::pair<std::vector<std::vector<std::set<char>>> , bool> Grammar::isDerivedCYK(std::string w) const
@@ -390,25 +423,31 @@ void Grammar::displayCYK(std::vector<std::vector<std::set<char>>> table)
     }
     std::cout << '\n';
 }
-std::string Grammar::setToString(std::set<char> inSet) const
+// Orders symbols for printing: letters first (alphabetically), then extra variables (<X1>, <X2>, ...)
+std::vector<char> Grammar::inDisplayOrder(const std::set<char> &symbols) const
 {
-    if (inSet.size() == 0)
+    std::vector<char> ordered(symbols.begin(), symbols.end());
+    auto rank = [this](char c)
+    {
+        auto it = extraVariables_.find(c);
+        return std::make_pair(it == extraVariables_.end() ? 0 : it->second, static_cast<int>(c));
+    };
+    std::sort(ordered.begin(), ordered.end(), [&](char a, char b)
+              { return rank(a) < rank(b); });
+    return ordered;
+}
+
+std::string Grammar::setToString(const std::set<char> &inSet) const
+{
+    if (inSet.empty())
         return "__";
     std::string result;
 
-    for (auto const &character : inSet)
+    for (char symbol : inDisplayOrder(inSet))
     {
         if (!result.empty())
-        {
             result += ", ";
-        }
-
-        if (character == ' ')
-        {
-            result += '#';
-            continue;
-        }
-        result += character;
+        result += symbolName(symbol);
     }
 
     return result;
@@ -416,23 +455,26 @@ std::string Grammar::setToString(std::set<char> inSet) const
 
 void Grammar::display()
 {
-    std::cout << "Start variable: " << start_ << '\n';
+    std::set<char> lhsVariables;
+    for (const auto &pair : rules_)
+        lhsVariables.insert(pair.first);
+
+    std::cout << "Start variable: " << symbolName(start_) << '\n';
     std::cout << "RULES: " << '\n';
-    for (auto const &pair : rules_)
+    for (char lhs : inDisplayOrder(lhsVariables))
     {
         bool isFirstAlt = true;
-        std::cout << pair.first << " -> ";
-        for (auto const &alternative : pair.second)
+        std::cout << symbolName(lhs) << " -> ";
+        for (const auto &alternative : rules_.at(lhs))
         {
-            if (!isFirstAlt){
+            if (!isFirstAlt)
                 std::cout << " | ";
-            }
-            if (alternative == "")
+            if (alternative.empty())
                 std::cout << '#';
             else
-                std::cout << alternative;
+                for (char symbol : alternative)
+                    std::cout << symbolName(symbol);
             isFirstAlt = false;
-            
         }
         std::cout << '\n';
     }

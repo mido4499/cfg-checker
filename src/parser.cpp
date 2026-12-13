@@ -1,12 +1,10 @@
 #include <iostream>
-#include <regex>
 #include <stdexcept>
 #include <string>
 #include <set>
+#include <vector>
 #include "grammar.hpp"
 #include "rule_parser.hpp"
-
-bool isTerminal;
 
 bool isCapital(char c)
 {
@@ -18,7 +16,9 @@ bool isSmall(char c)
     return ((c >= 'a' && c <= 'z'));
 }
 
-std::vector<char> parseLetters(const std::string &line)
+// Parses a comma-separated list of single letters. Variables must be uppercase
+// and terminals lowercase, selected by expectLowercase.
+std::vector<char> parseLetters(const std::string &line, bool expectLowercase)
 {
     if (line.empty())
         throw FormatError("Input is empty");
@@ -31,16 +31,10 @@ std::vector<char> parseLetters(const std::string &line)
         char c = line[i];
         if (i % 2 == 0)
         {
-            if (!isTerminal)
-            {
-                if (!isCapital(c))
-                    throw FormatError("Position: " + std::to_string(i + 1) + ": expected an uppercase letter, got '" + std::string(1, c) + "'");
-            }
-            if (isTerminal)
-            {
-                if (!isSmall(c))
-                    throw FormatError("Position: " + std::to_string(i + 1) + ": expected a lowercase letter, got '" + std::string(1, c) + "'");
-            }
+            if (!expectLowercase && !isCapital(c))
+                throw FormatError("Position: " + std::to_string(i + 1) + ": expected an uppercase letter, got '" + std::string(1, c) + "'");
+            if (expectLowercase && !isSmall(c))
+                throw FormatError("Position: " + std::to_string(i + 1) + ": expected a lowercase letter, got '" + std::string(1, c) + "'");
 
             if (!seen.insert(c).second)
             {
@@ -74,7 +68,7 @@ int main()
 
     try
     {
-        variables = parseLetters(line);
+        variables = parseLetters(line, false);
         std::cout << "Parsed " << variables.size() << " letters: ";
         for (char c : variables)
             std::cout << ' ' << c;
@@ -87,7 +81,6 @@ int main()
     }
 
     // Inputting Terminals
-    isTerminal = true;
     std::cout << "Step 2: Enter the terminals separated by commas. All terminal names are small letters. \n";
     line.clear();
     std::getline(std::cin, line);
@@ -97,7 +90,7 @@ int main()
     std::vector<char> terminals;
     try
     {
-        terminals = parseLetters(line);
+        terminals = parseLetters(line, true);
         std::cout << "Parsed " << terminals.size() << " letters: ";
         for (char c : terminals)
             std::cout << ' ' << c;

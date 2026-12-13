@@ -1,0 +1,9 @@
+# Build outputs
+app
+*.dSYM/
+*.o
+tests/test_grammar
+tests/test_rule_parser
+
+# macOS
+.DS_Store

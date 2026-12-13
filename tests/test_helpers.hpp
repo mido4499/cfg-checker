@@ -1,5 +1,10 @@
 #pragma once
+#include <functional>
 #include <iostream>
+#include <map>
+#include <set>
+#include <string>
+#include "../src/grammar.hpp"
 inline int failures = 0;
 
 inline void expectThrow(const std::string &name, std::function<void()> fn)

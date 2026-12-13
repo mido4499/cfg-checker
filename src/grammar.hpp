@@ -1,7 +1,10 @@
 #pragma once
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 struct GrammarError : std::runtime_error
 {
@@ -29,13 +32,19 @@ public:
     void displayCYK(std::vector<std::vector<std::set<char>>> table);
     void display();
 
+    // Printable name of a symbol: the letter itself, or "<Xn>" for extra fresh variables
+    std::string symbolName(char c) const;
+
 private:
     std::set<char> variables_;
     std::set<char> terminals_;
     char start_;
     std::map<char, std::set<std::string>> rules_;
+    // Fresh variables created after A-Z ran out, mapped to their display number (1, 2, ...)
+    std::map<char, int> extraVariables_;
 
-    std::string setToString(std::set<char> inSet) const;
+    std::string setToString(const std::set<char> &inSet) const;
+    std::vector<char> inDisplayOrder(const std::set<char> &symbols) const;
     void addStartVariable();
     std::set<std::string> getAllOccurences(std::string rhs, const std::set<char> &targets);
     void getAllOcurrencesRecursive(const std::string &str, const std::set<char> &targets, int index, std::string current, std::set<std::string> &results);
@@ -43,6 +52,4 @@ private:
     void eliminateUnitRules();
     void eliminateEpsilonRules();
     void breakLongRules();
-    bool isTerminal(char c) const;
-    bool isVariable(char c) const;
 };

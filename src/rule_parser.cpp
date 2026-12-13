@@ -1,6 +1,8 @@
 #include "grammar.hpp"
 #include "rule_parser.hpp"
 #include <regex>
+#include <string>
+#include <vector>
 std::vector<std::string> splitOnPipe(std::string text)
 {
     std::vector<std::string> alternatives;
