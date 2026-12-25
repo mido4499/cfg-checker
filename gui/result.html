@@ -6,7 +6,7 @@
 <title>CFG Result</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -31,8 +31,8 @@ const el = (tag, cls, text) => {
 // Generated variables like X12 are shown as X with a subscript 12
 function symbolNode(s) {
   const m = /^([A-Z])(\d+)$/.exec(s);
-  if (!m) return document.createTextNode(s);
-  const span = el('span');
+  if (!m) return /^[A-Z]$/.test(s) ? el('span', 'var', s) : document.createTextNode(s);
+  const span = el('span', 'var');
   span.append(m[1], el('sub', '', m[2]));
   return span;
 }
