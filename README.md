@@ -6,6 +6,8 @@ Checks whether a context-free grammar (CFG) generates a given string. It convert
 
 There are two versions: a C++ command-line program and a static web GUI with the same logic in JavaScript.
 
+![Demo: checking strings against a grammar in the GUI](assets/cfg-checker-demo.gif)
+
 ## Architecture
 
 ```
@@ -19,6 +21,8 @@ gui/
   result.html        Verdict, CNF with its intermediate steps, CYK table
   engine.js          JavaScript port of grammar.cpp
   style.css          Styles for both pages
+assets/
+  cfg-checker-demo.gif   Demo shown in this README
 tests/
   test_grammar.cpp       Grammar class, CNF and CYK
   test_rule_parser.cpp   Rule syntax

@@ -4,6 +4,7 @@ app
 *.o
 tests/test_grammar
 tests/test_rule_parser
+assets/*.mov
 
 # macOS
 .DS_Store
